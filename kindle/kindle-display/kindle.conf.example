@@ -1,0 +1,18 @@
+# kindle-display settings for the Kindle.
+# Copy this file to kindle.conf in the same folder on the Kindle, then edit it.
+# kindle.conf is never committed: the real server address goes only there.
+# One setting per line, NAME=value, no spaces around the = sign.
+
+# The Pi running picture-maker: its address on the home network (an IP
+# address is safest, because the Kindle may not understand .local names).
+SERVER_HOST=your-pi-address-here
+SERVER_PORT=8099
+
+# Stop by itself after this many minutes, then put the screen software back.
+# The "Display test (10 min)" button always uses 10 and ignores this value.
+# 0 or empty means no limit; that is only for a later, endless-run button.
+MAX_MINUTES=10
+
+# Every Nth cycle (about every N minutes) does a full refresh with a black
+# flash, to clear ghosting. The other cycles repaint without the flash.
+FULL_REFRESH_EVERY=30

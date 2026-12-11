@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "start $*" >> /sim/state/calls.log
+echo "$1 start/running"

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Fake eips: records the call and a checksum of the picture it was given.
+# shellcheck source=/dev/null
+. /sim/state/scenario 2>/dev/null
+f=""; for a in "$@"; do f="$a"; done
+sum=$(md5sum "$f" 2>/dev/null | cut -d' ' -f1)
+echo "eips $* md5=${sum:-none}" >> /sim/state/calls.log
+[ "${FAIL_EIPS:-0}" = 1 ] && exit 1
+exit 0

@@ -24,6 +24,20 @@
           "action": "bin/hold_test.sh",
           "exitmenu": false,
           "refresh": false
+        },
+        {
+          "name": "Fetch test",
+          "priority": 4,
+          "action": "bin/fetch_test.sh",
+          "exitmenu": false,
+          "refresh": false
+        },
+        {
+          "name": "Display test (10 min)",
+          "priority": 5,
+          "action": "bin/display_test.sh",
+          "exitmenu": false,
+          "refresh": false
         }
       ]
     }

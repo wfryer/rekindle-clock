@@ -1,0 +1,62 @@
+#!/bin/sh
+# Fake curl, mounted at /usr/bin/curl. Records every call, then acts out the
+# scenario in /sim/state/scenario. PNG_MODES is a comma list used one entry
+# per /kindle.png request (the last entry repeats). The other two addresses
+# follow the mode of the last picture request unless OTHER_MODE is set.
+# shellcheck source=/dev/null
+. /sim/state/scenario 2>/dev/null
+S=/sim/state
+echo "curl $*" >> "$S/calls.log"
+out=""; url=""; maxt=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out=$2; shift 2 ;;
+    -m|--max-time) maxt=$2; shift 2 ;;
+    --connect-timeout) shift 2 ;;
+    -V|--version) echo "curl 7.21.7 (fake for tests)"; exit 0 ;;
+    --help)
+      echo "Usage: curl [options...] <url>"
+      echo "     --connect-timeout <seconds> Maximum time allowed for connection"
+      echo " -f, --fail          Fail silently on HTTP errors"
+      echo " -m, --max-time <seconds> Maximum time allowed for the transfer"
+      echo " -o, --output <file> Write output to <file> instead of stdout"
+      echo " -s, --silent        Silent mode"
+      exit 0 ;;
+    http://*) url=$1; shift ;;
+    *) shift ;;
+  esac
+done
+path="/${url#http://*/}"
+nth() {
+  v=$(echo "$1" | cut -d, -f"$2")
+  [ -n "$v" ] || v=$(echo "$1" | awk -F, '{print $NF}')
+  echo "$v"
+}
+if [ "$path" = /kindle.png ]; then
+  c=$(cat "$S/png_count" 2>/dev/null || echo 0); c=$((c + 1)); echo "$c" > "$S/png_count"
+  mode=$(nth "${PNG_MODES:-ok}" "$c"); echo "$mode" > "$S/last_png_mode"
+else
+  mode=$(cat "$S/last_png_mode" 2>/dev/null || echo ok)
+  [ -n "${OTHER_MODE:-}" ] && mode=$OTHER_MODE
+fi
+emit() { if [ -n "$out" ]; then cat > "$out"; else cat; fi; }
+case "$mode" in
+  down) exit 7 ;;
+  slowfail) /bin/sleep 1; exit 28 ;;
+  slowok) /bin/sleep 1; mode=ok ;;
+  real)
+    if [ -n "$out" ]; then wget -q -T "${maxt:-15}" -O "$out" "$url" || exit 22
+    else wget -q -T "${maxt:-15}" -O - "$url" || exit 22; fi
+    exit 0 ;;
+esac
+case "$path:$mode" in
+  /kindle.png:ok) emit < /sim/fixtures/a.png ;;
+  /kindle.png:ok2) emit < /sim/fixtures/b.png ;;
+  /kindle.png:garbage) awk 'BEGIN { for (i = 0; i < 300; i++) printf "<html>oops</html>" }' | emit ;;
+  /kindle.png:tiny) { printf '\211PNG\r\n\032\n'; printf 'xxxxxxxxxx'; } | emit ;;
+  /health:garbage|/seconds-to-next-minute:garbage|/seconds-to-next-minute:tiny) echo "<html>oops</html>" | emit ;;
+  /health:*) printf 'ok\nhome_assistant: answered\n' | emit ;;
+  /seconds-to-next-minute:*) echo "${SECONDS_VALUE:-3}" | emit ;;
+  *) exit 22 ;;
+esac
+exit 0

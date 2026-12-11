@@ -17,7 +17,8 @@ It is local first. A small program on a Raspberry Pi at home ("picture-maker") d
 | `picture-maker/tests/` | Unit tests. They use a fake Home Assistant, never the real one |
 | `picture-maker/reference/make_layout.py` | The approved layout script the drawing code comes from |
 | `kindle/kindle-display/` | The KUAL extension for the Kindle (test buttons so far) |
-| `deploy/` | `deploy.sh` and `rollback.sh`, run from the Mac |
+| `kindle/tests/` | A simulated Kindle: runs the Kindle scripts in a BusyBox shell with fake Kindle tools |
+| `deploy/` | `deploy.sh` and `rollback.sh` for the Pi, `deploy-kindle.sh` for the Kindle, run from the Mac |
 | `previews/` | Sample pictures to look at |
 
 ## How the picture maker works
@@ -59,6 +60,13 @@ docker run --rm --read-only --tmpfs /tmp \
   -v "$PWD/tests:/app/tests:ro" -v "$PWD/reference:/app/reference:ro" \
   -v "$PWD/config.example.yaml:/app/config.example.yaml:ro" \
   picture-maker:local python -m unittest discover -s tests -t .
+```
+
+To test the Kindle scripts in a simulated Kindle (needs Docker; takes about 15 minutes, because the loop really runs with shortened minutes):
+
+```
+docker pull busybox:1.36.1
+python3 kindle/tests/run_sim.py
 ```
 
 To redraw the sample pictures in `previews/`:
@@ -122,13 +130,19 @@ This stops and removes only the picture-maker container. It moves the current fo
 
 ## The Kindle side (work in progress)
 
-Copy `kindle/kindle-display` into the `extensions` folder on the Kindle over USB. The test buttons are:
+Copy the extension to the Kindle with `deploy/deploy-kindle.sh` (try `--dry-run` first). It backs up the Kindle's copy to a dated folder on the Mac, asks before copying, and never copies or overwrites `kindle.conf`.
+
+The Kindle's settings live in `kindle.conf` in the extension folder on the Kindle: the Pi's address, the port, `MAX_MINUTES` and `FULL_REFRESH_EVERY`. Only `kindle.conf.example` is in git; the real file stays off it.
+
+The buttons are:
 
 - **Survey device** writes `survey.log`.
 - **Background test** proves a job keeps running after KUAL returns.
 - **Hold picture 60s** stops the Kindle's screen software, shows a test picture for 60 seconds, then restores it.
+- **Fetch test** asks the Pi for `/health`, `/seconds-to-next-minute` and `/kindle.png`, checks the answers and writes `fetch_test.log`. It stops nothing and paints nothing. Turn Wi-Fi on yourself first.
+- **Display test (10 min)** runs the real display loop for 10 minutes: it stops the screen software, paints the Pi's picture each minute, then puts everything back by itself. It writes `display.log`. Run it with the USB cable unplugged.
 
-Nothing starts at boot.
+There is no button for an endless run yet. Nothing starts at boot.
 
 If the Kindle ever gets stuck on a picture:
 

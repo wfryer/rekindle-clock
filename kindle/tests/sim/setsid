@@ -1,0 +1,3 @@
+#!/bin/sh
+# Mounted at /usr/bin/setsid: the real BusyBox setsid.
+exec /bin/setsid "$@"

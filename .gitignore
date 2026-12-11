@@ -12,3 +12,8 @@ deploy/hosts.local
 __pycache__/
 *.pyc
 .venv/
+
+# Kindle: real settings (server address) and logs stay off git
+kindle.conf
+kindle/kindle-display/*.log
+kindle/kindle-display/*.log.1

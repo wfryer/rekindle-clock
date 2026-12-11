@@ -1,0 +1,6 @@
+#!/bin/sh
+# shellcheck source=/dev/null
+. /sim/state/scenario 2>/dev/null
+echo "stop $*" >> /sim/state/calls.log
+if [ "${FAIL_STOP:-0}" = 1 ]; then echo "stop: Unknown instance" >&2; exit 1; fi
+echo "$1 stop/waiting"

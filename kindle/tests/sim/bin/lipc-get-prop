@@ -1,0 +1,7 @@
+#!/bin/sh
+echo "lipc-get-prop $*" >> /sim/state/calls.log
+case "$2" in
+  battLevel) echo 87 ;;
+  cmState) echo CONNECTED ;;
+  *) echo 0 ;;
+esac
