@@ -1,0 +1,22 @@
+# Separate compose project. It does not touch the "voice" project
+# (Whisper and Piper) or its ports 10200 and 10300.
+name: picture-maker
+
+services:
+  picture-maker:
+    build: .
+    image: picture-maker:${PICTURE_MAKER_TAG:-local}   # deploy.sh tests a "candidate" tag first
+    container_name: picture-maker
+    restart: unless-stopped
+    env_file: .env                  # HA_URL and HA_TOKEN, never committed
+    volumes:
+      - ./config.yaml:/config/config.yaml:ro
+    ports:
+      - "8099:8099"                 # home network only; no router port forwarding
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true

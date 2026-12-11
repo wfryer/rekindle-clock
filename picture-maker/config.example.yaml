@@ -1,0 +1,23 @@
+# picture-maker settings. Copy to config.yaml and edit.
+# The Home Assistant URL and token are NOT here: they live in .env.
+
+port: 8099                     # must match the port in docker-compose.yml
+time_zone: America/New_York
+cache_seconds: 20              # ask Home Assistant at most this often
+request_timeout_seconds: 5
+
+readings:
+  sunroom:
+    entity_id: sensor.lumi_weather_sensor_temperature
+    source: state              # the reading is the entity's state
+    max_age_minutes: 60        # older than this shows "n/a"
+
+  outside:
+    entity_id: weather.outside_home
+    source: attribute          # the state is a word like "cloudy"...
+    attribute: temperature     # ...so read this attribute instead
+    unit_attribute: temperature_unit
+    max_age_minutes: 180
+    # To switch to a local outdoor sensor later, change only this section:
+    #   entity_id: sensor.your_outdoor_sensor_temperature
+    #   source: state

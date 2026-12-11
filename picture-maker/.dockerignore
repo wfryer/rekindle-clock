@@ -1,0 +1,10 @@
+# Keep secrets and test files out of the image
+.env
+.env.*
+config.yaml
+tests/
+tools/
+reference/
+**/__pycache__
+**/*.pyc
+.DS_Store

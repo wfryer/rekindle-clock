@@ -1,0 +1,6 @@
+# Copy this file to deploy/hosts.local (which git ignores) and fill it in.
+# The SSH name you use to log in to the Pi, as in: ssh NAME
+PI_SSH="user@your-pi.local"
+
+# Optional: the folder in the Pi user's home folder (default picture-maker).
+# REMOTE_DIR="picture-maker"

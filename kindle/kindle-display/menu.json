@@ -1,0 +1,31 @@
+{
+  "items": [
+    {
+      "name": "Kindle Display",
+      "priority": 0,
+      "items": [
+        {
+          "name": "Survey device",
+          "priority": 1,
+          "action": "bin/survey.sh",
+          "exitmenu": false,
+          "refresh": false
+        },
+        {
+          "name": "Background test",
+          "priority": 2,
+          "action": "bin/bg_test.sh",
+          "exitmenu": false,
+          "refresh": false
+        },
+        {
+          "name": "Hold picture 60s",
+          "priority": 3,
+          "action": "bin/hold_test.sh",
+          "exitmenu": false,
+          "refresh": false
+        }
+      ]
+    }
+  ]
+}

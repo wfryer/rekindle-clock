@@ -1,0 +1,14 @@
+# Secrets and local settings: never commit
+.env
+config.yaml
+
+# Mac Finder files
+.DS_Store
+
+# SSH names for deploy (local only)
+deploy/hosts.local
+
+# Python
+__pycache__/
+*.pyc
+.venv/
