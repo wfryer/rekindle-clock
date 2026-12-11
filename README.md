@@ -30,7 +30,7 @@ It has three web addresses on port 8099:
 
 It asks Home Assistant for the two readings at most once every 20 seconds, and gives up on a request after 5 seconds.
 
-A reading shows "n/a" when Home Assistant says it is unavailable or unknown, when it is missing, or when it is too old. Too old means more than 60 minutes for the sunroom or 3 hours for outside. If Home Assistant cannot be reached, the last good reading stays on screen until it becomes too old. Last good readings are kept in memory only, so after a restart both show "n/a" until Home Assistant first answers.
+A reading shows "n/a" when Home Assistant says it is unavailable or unknown, when it is missing, or when it is too old. Too old means more than 3 hours, for both the sunroom and outside. If Home Assistant cannot be reached, the last good reading stays on screen until it becomes too old. Last good readings are kept in memory only, so after a restart both show "n/a" until Home Assistant first answers.
 
 Temperatures are whole degrees F, rounded half up, and never "-0°F". A Celsius reading is converted.
 

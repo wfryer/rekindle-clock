@@ -216,7 +216,7 @@ class ConfigChecks(unittest.TestCase):
         self.assertEqual(cfg.port, 8099)
         self.assertEqual(cfg.sunroom.source, "state")
         self.assertEqual((cfg.outside.source, cfg.outside.attribute), ("attribute", "temperature"))
-        self.assertEqual((cfg.sunroom.max_age_minutes, cfg.outside.max_age_minutes), (60, 180))
+        self.assertEqual((cfg.sunroom.max_age_minutes, cfg.outside.max_age_minutes), (180, 180))
 
     def test_bad_configs_rejected(self):
         bad = []

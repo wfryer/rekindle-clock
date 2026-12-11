@@ -10,7 +10,7 @@ readings:
   sunroom:
     entity_id: sensor.lumi_weather_sensor_temperature
     source: state              # the reading is the entity's state
-    max_age_minutes: 60        # older than this shows "n/a"
+    max_age_minutes: 180       # older than this shows "n/a"
 
   outside:
     entity_id: weather.outside_home
