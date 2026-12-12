@@ -41,8 +41,9 @@ while [ $# -gt 0 ]; do
 done
 
 DEST="$KINDLE/extensions/kindle-display"
-FILES="config.xml menu.json kindle.conf.example hold_test.png
-bin/survey.sh bin/bg_test.sh bin/hold_test.sh bin/fetch_test.sh bin/display_test.sh bin/display_loop.sh"
+FILES="config.xml menu.json kindle.conf.example hold_test.png no_signal.png
+bin/survey.sh bin/bg_test.sh bin/hold_test.sh bin/fetch_test.sh bin/display_test.sh bin/display_loop.sh
+bin/display_endless.sh"
 
 say() { printf '%s\n' "$*"; }
 stop_here() { say "STOPPED: $*"; exit 1; }
@@ -150,6 +151,8 @@ NEXT STEPS (by hand):
      It stops by itself after 10 minutes and the normal screen comes back.
      Emergency way out: hold the power button about 20 seconds.
   7. Plug in and read extensions/kindle-display/display.log.
+  8. For the all-day "Display endless" button, follow the checklist in
+     kindle/docs/endless-soak-test.md (stop it by plugging in the USB cable).
 To undo: copy the backup folder back over extensions/kindle-display:
   $BACKUP
 EOF

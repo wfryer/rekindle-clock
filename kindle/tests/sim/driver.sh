@@ -23,6 +23,19 @@ case "$1" in
     /usr/bin/setsid /bin/sh "$RUN/display_loop.sh" 10 < /dev/null >> "$RUN/loop.out" 2>&1 &
     wait_lock_gone 900
     ls -A "$EXT" > "$S/bare_mountpoint_listing" 2>&1 ;;
+  endless)
+    # "Display endless" button; $2 may press a second button while it runs.
+    t0=$(up); sh "$EXT/bin/display_endless.sh"; t1=$(up)
+    echo "launcher_seconds=$(awk -v a="$t0" -v b="$t1" 'BEGIN { print b - a }')" >> "$S/driver.out"
+    case "$2" in
+      double) sh "$EXT/bin/display_endless.sh" ;;
+      test) sh "$EXT/bin/display_test.sh" ;;
+    esac
+    wait_lock_gone 5000 ;;
+  test-then-endless)
+    sh "$EXT/bin/display_test.sh"
+    sh "$EXT/bin/display_endless.sh"
+    wait_lock_gone 900 ;;
   fetch)
     t0=$(up); sh "$EXT/bin/fetch_test.sh"; t1=$(up)
     echo "launcher_seconds=$(awk -v a="$t0" -v b="$t1" 'BEGIN { print b - a }')" >> "$S/driver.out"

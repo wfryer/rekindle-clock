@@ -1,7 +1,22 @@
 #!/bin/sh
+# Fake lipc-get-prop. BATT_LEVELS in the scenario is a comma list used one
+# entry per battLevel read (the last entry repeats); "none" means the reading
+# fails and prints nothing. Without BATT_LEVELS the level is always 87.
+# CHARGING_VALUE sets isCharging (default 1); "none" means it fails.
+# shellcheck source=/dev/null
+. /sim/state/scenario 2>/dev/null
 echo "lipc-get-prop $*" >> /sim/state/calls.log
 case "$2" in
-  battLevel) echo 87 ;;
+  battLevel)
+    if [ -z "${BATT_LEVELS:-}" ]; then echo 87; exit 0; fi
+    c=$(cat /sim/state/batt_count 2>/dev/null || echo 0); c=$((c + 1)); echo "$c" > /sim/state/batt_count
+    v=$(echo "$BATT_LEVELS" | cut -d, -f"$c")
+    [ -n "$v" ] || v=$(echo "$BATT_LEVELS" | awk -F, '{print $NF}')
+    [ "$v" = none ] && exit 1
+    echo "$v" ;;
+  isCharging)
+    [ "${CHARGING_VALUE:-1}" = none ] && exit 1
+    echo "${CHARGING_VALUE:-1}" ;;
   cmState) echo CONNECTED ;;
   *) echo 0 ;;
 esac

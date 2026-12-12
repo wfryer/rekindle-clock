@@ -38,6 +38,13 @@
           "action": "bin/display_test.sh",
           "exitmenu": false,
           "refresh": false
+        },
+        {
+          "name": "Display endless (stop: plug in USB)",
+          "priority": 6,
+          "action": "bin/display_endless.sh",
+          "exitmenu": false,
+          "refresh": false
         }
       ]
     }

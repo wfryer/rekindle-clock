@@ -7,6 +7,12 @@ The Kindle scripts are mounted read-only. Nothing touches a real Kindle, the
 real Home Assistant, or the Pi.
 
 Run from the project folder:   python3 kindle/tests/run_sim.py
+Run some cases only:           python3 kindle/tests/run_sim.py NAME NAME ...
+
+Endless-mode cases that pull the USB drive away run the container with
+--privileged, so the harness can really unmount /mnt/us inside it and the
+loop's own /proc/mounts check sees it go. That is still only a simulation of
+a cable: a real Kindle in USB drive mode may behave differently.
 Needs Docker, the busybox:1.36.1 image, and (for the end-to-end case) the
 picture-maker:local image.
 """
@@ -26,6 +32,7 @@ BUSYBOX = "busybox:1.36.1"
 HOST = "sim-server"          # fake server name; must never appear in a log
 FIX_A = os.path.join(ROOT, "previews", "preview-normal.png")
 FIX_B = os.path.join(ROOT, "previews", "preview-one-na.png")
+MARKER = os.path.join(EXT, "no_signal.png")
 RESTORE = ["lipc-set-prop com.lab126.powerd preventScreenSaver 0", "start lab126_gui", "start framework"]
 BEGIN = ["lipc-set-prop com.lab126.powerd preventScreenSaver 1", "stop framework", "stop lab126_gui"]
 
@@ -35,6 +42,8 @@ def md5(path):
 
 
 MD5_A, MD5_B = md5(FIX_A), md5(FIX_B)
+MD5_M = md5(MARKER)
+RAM_MARK = "endless mode: from here on, per-cycle lines stay in RAM"
 
 
 def conf(host=HOST, full=30, max_minutes=10):
@@ -44,10 +53,73 @@ def conf(host=HOST, full=30, max_minutes=10):
 
 class Case:
     def __init__(self, name, mode="display", scenario="", minute=1, kconf=None,
-                 prefill_log=0, signal=None, network=None, extra=""):
+                 prefill_log=0, signal=None, network=None, extra="",
+                 control=None, privileged=False, timeout=240, prefill_ram=0):
         self.name, self.mode, self.scenario, self.minute = name, mode, scenario, minute
         self.kconf = conf() if kconf is None else kconf
         self.prefill_log, self.signal, self.network, self.extra = prefill_log, signal, network, extra
+        # control(ctx) runs while the container runs: it can wait for log
+        # lines, unmount or remount the drive, and send TERM.
+        self.control, self.privileged, self.timeout = control, privileged, timeout
+        self.prefill_ram = prefill_ram
+
+
+class Ctx:
+    """What a control function can see and do while a case runs."""
+    def __init__(self, name, state, tmpkd, us):
+        self.name, self.state, self.tmpkd, self.us = name, state, tmpkd, us
+        self.notes = {}
+
+    def calls(self):
+        return open(os.path.join(self.state, "calls.log")).read().splitlines()
+
+    def eips(self):
+        return [l for l in self.calls() if l.startswith("eips ")]
+
+    def curls(self):
+        return [l for l in self.calls() if l.startswith("curl ")]
+
+    def ram(self):
+        out = ""
+        for f in ("display.log.1", "display.log"):
+            p = os.path.join(self.tmpkd, f)
+            if os.path.exists(p):
+                out += open(p, errors="replace").read()
+        return out
+
+    def drive_log(self):
+        p = os.path.join(self.us, "extensions", "kindle-display", "display.log")
+        return open(p, errors="replace").read() if os.path.exists(p) else ""
+
+    def wait_for(self, test, seconds=120, what="condition"):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if test():
+                return
+            time.sleep(0.05)
+        raise RuntimeError(f"timed out waiting for {what}")
+
+    def sh(self, cmd):
+        return subprocess.run(["docker", "exec", self.name, "sh", "-c", cmd],
+                              capture_output=True, text=True)
+
+    def unplug_drive(self):
+        """The cable goes into a computer: /mnt/us leaves /proc/mounts. A bare
+        folder with the extension path is left, so a stray write shows up."""
+        r = self.sh("umount -l /mnt/us && mkdir -p /mnt/us/extensions/kindle-display")
+        if r.returncode != 0:
+            raise RuntimeError(f"could not unmount /mnt/us: {r.stderr}")
+
+    def bare_listing(self):
+        return self.sh("ls -A /mnt/us /mnt/us/extensions/kindle-display").stdout
+
+    def give_drive_back(self):
+        r = self.sh("mount -o bind /sim/usdata /mnt/us")
+        if r.returncode != 0:
+            raise RuntimeError(f"could not mount /mnt/us again: {r.stderr}")
+
+    def term(self):
+        self.sh("kill -TERM $(cat /tmp/kindle-display/lock/pid)")
 
 
 def run_case(c, work):
@@ -60,8 +132,10 @@ def run_case(c, work):
         os.makedirs(d)
     shutil.copy(FIX_A, os.path.join(fixtures, "a.png"))
     shutil.copy(FIX_B, os.path.join(fixtures, "b.png"))
-    for f in ("config.xml", "menu.json"):
+    for f in ("config.xml", "menu.json", "no_signal.png"):
         shutil.copy(os.path.join(EXT, f), ext)
+    if c.prefill_ram:
+        open(os.path.join(tmpkd, "display.log"), "w").write("old line\n" * (c.prefill_ram // 9))
     if c.kconf is not False:
         open(os.path.join(ext, "kindle.conf"), "w").write(c.kconf)
     if c.prefill_log:
@@ -81,19 +155,30 @@ def run_case(c, work):
             "-e", "PATH=/sim/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "-e", f"KD_MINUTE_SECONDS={c.minute}",
             "--network", c.network or "none"]
+    if c.privileged:
+        args += ["--privileged", "-v", f"{us}:/sim/usdata"]
     if c.mode == "usb":
         open(os.path.join(work, "kindle.conf"), "w").write(c.kconf)
         args += ["-v", f"{EXT}/bin:/sim/ext-bin:ro", "-v", f"{work}/kindle.conf:/sim/kindle.conf:ro"]
     else:
         args += ["-v", f"{us}:/mnt/us", "-v", f"{EXT}/bin:/mnt/us/extensions/kindle-display/bin:ro"]
     driver_arg = {"display": ["display"], "double": ["display", "double"],
-                  "usb": ["usb"], "fetch": ["fetch"]}[c.mode]
+                  "usb": ["usb"], "fetch": ["fetch"],
+                  "endless": ["endless"], "endless-double": ["endless", "double"],
+                  "endless-then-test": ["endless", "test"],
+                  "test-then-endless": ["test-then-endless"]}[c.mode]
     args += ["-d", BUSYBOX, "sh", "/sim/driver.sh"] + driver_arg
 
     subprocess.run(["docker", "rm", "-f", name], capture_output=True)
     subprocess.run(args, check=True, capture_output=True)
     info = {"signal_to_gone": None}
     try:
+        if c.control:
+            ctx = Ctx(name, state, tmpkd, us)
+            try:
+                c.control(ctx)
+            finally:
+                info["ctl"] = ctx.notes
         if c.signal:
             deadline = time.time() + 60
             while time.time() < deadline:
@@ -120,7 +205,7 @@ def run_case(c, work):
             while os.path.isdir(os.path.join(tmpkd, "lock")) and time.time() - t0 < 30:
                 time.sleep(0.05)
             info["signal_to_gone"] = time.time() - t0
-        r = subprocess.run(["docker", "wait", name], capture_output=True, text=True, timeout=240)
+        r = subprocess.run(["docker", "wait", name], capture_output=True, text=True, timeout=c.timeout)
         info["exit"] = r.stdout.strip()
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
@@ -132,6 +217,9 @@ def run_case(c, work):
     info["log_us_1"] = os.path.exists(os.path.join(ext, "display.log.1"))
     info["log_us_size"] = os.path.getsize(os.path.join(ext, "display.log")) if os.path.exists(os.path.join(ext, "display.log")) else 0
     info["log_ram"] = read(os.path.join(tmpkd, "display.log"))
+    info["log_ram_1"] = read(os.path.join(tmpkd, "display.log.1"))
+    info["log_ram_size"] = os.path.getsize(os.path.join(tmpkd, "display.log")) if os.path.exists(os.path.join(tmpkd, "display.log")) else 0
+    info["us_files"] = sorted(os.listdir(ext))
     info["loop_out"] = read(os.path.join(tmpkd, "loop.out"))
     info["fetch_log"] = read(os.path.join(ext, "fetch_test.log"))
     info["driver"] = read(os.path.join(state, "driver.out"))
@@ -421,6 +509,254 @@ def main():
         if "RESULT: 3 check(s) failed" not in t or "FETCH TEST COMPLETE" not in t:
             p.append("fetch test did not report the 3 failures and finish")
     run(Case("fetch-test-unreachable", mode="fetch", scenario="PNG_MODES=down\nOTHER_MODE=down"), chk_fetch_down)
+
+    # ---------------------------------------------------------- endless mode
+    # 20. no_signal.png has the same format as hold_test.png (no Docker)
+    if not only or "no-signal-png-format" in only:
+        t0 = time.time()
+        p = []
+        b = open(MARKER, "rb").read()
+        if ihdr(b) != (758, 1024, 8, 0, 0):
+            p.append(f"no_signal.png is not 758x1024 8-bit grayscale, not interlaced: {ihdr(b)}")
+        if ihdr(open(os.path.join(EXT, "hold_test.png"), "rb").read()) != ihdr(b):
+            p.append("no_signal.png format differs from hold_test.png")
+        if b"tRNS" in b:
+            p.append("no_signal.png has a transparency chunk")
+        if b"tEXt" in b or b"iTXt" in b or b"zTXt" in b:
+            p.append("no_signal.png carries text metadata")
+        results.append(("no-signal-png-format", not p, time.time() - t0, p, {}))
+        print(f"{'PASS' if not p else 'FAIL'}  no-signal-png-format  (0 s)")
+        for x in p:
+            print(f"      - {x}")
+
+    def drive_running_lines(log_us):
+        """Drive log lines written while endless mode ran: after the RAM-only
+        mark, before the RAM log copy made at the stop."""
+        lines = log_us.splitlines()
+        # The first mark after the last launcher line (the RAM log copy made
+        # at the stop starts with the same mark, so the last one is wrong).
+        starts = [i for i, l in enumerate(lines) if l.startswith("---- new run:")]
+        lines = lines[starts[-1]:] if starts else lines
+        if RAM_MARK not in lines:
+            return None
+        rest = lines[lines.index(RAM_MARK) + 1:]
+        out = []
+        for l in rest:
+            if l.startswith("---- copy of the RAM log"):
+                break
+            out.append(l)
+        return out
+
+    def check_endless(info, p, stop_line):
+        check_common_changed(info, p)
+        run_lines = drive_running_lines(info["log_us"])
+        if run_lines is None:
+            p.append("RAM-only mark not on the drive log")
+        elif any(not l.startswith("summary: ") for l in run_lines):
+            p.append(f"drive got lines other than summaries while running: {run_lines[:3]}")
+        ram = info["log_ram_1"] + info["log_ram"]
+        if "endless mode: no time limit" not in ram:
+            p.append("endless mode not reported")
+        if "time limit reached" in ram:
+            p.append("stopped at a time limit in endless mode")
+        if stop_line and stop_line not in ram:
+            p.append(f"RAM log lacks '{stop_line}'")
+        if stop_line and info["log_us"].count("---- copy of the RAM log") != 1:
+            p.append("RAM log not copied to the drive exactly once at the stop")
+        if stop_line and stop_line not in info["log_us"].split("---- copy of the RAM log")[-1]:
+            p.append(f"drive copy lacks '{stop_line}'")
+
+    def ctl_term_after(eips_n=3, cycle=None):
+        def ctl(ctx):
+            if cycle:
+                ctx.wait_for(lambda: f"cycle {cycle}:" in ctx.ram(), 600, f"cycle {cycle}")
+            else:
+                ctx.wait_for(lambda: len(ctx.eips()) >= eips_n, 60, f"{eips_n} paints")
+            ctx.notes["drive_before_term"] = ctx.drive_log()
+            t0 = time.time()
+            ctx.term()
+            ctx.wait_for(lambda: not os.path.isdir(os.path.join(ctx.tmpkd, "lock")), 30, "lock gone")
+            ctx.notes["term_to_gone"] = time.time() - t0
+        return ctl
+
+    # 21. long endless run: 130+ cycles, no stop by itself, about two hourly
+    # summaries on the drive and nothing per cycle, RAM log cap holds
+    def chk_long(info, p):
+        check_endless(info, p, "stopped: told to quit (TERM)")
+        before = drive_running_lines(info["ctl"].get("drive_before_term", "")) or []
+        if [l.split(";")[0] for l in before] != ["summary: cycle 60", "summary: cycle 120"]:
+            p.append(f"drive lines while running were not the two hourly summaries: {before}")
+        for l in before:
+            for want in ("battery 87", "charging 1", "wifi CONNECTED", "failed fetches 0", "full refreshes ", "uptime "):
+                if want not in l:
+                    p.append(f"summary lacks '{want}': {l}")
+        n = max(int(l.split()[1].rstrip(":")) for l in cycle_lines(info))
+        if n < 130:
+            p.append(f"only {n} cycles")
+        if info["log_ram_size"] > 100_000 + 400:
+            p.append(f"RAM log is {info['log_ram_size']} bytes (cap 100000)")
+        if "old line" not in info["log_ram_1"]:
+            p.append("RAM log was not rotated when it passed the cap")
+        extra = [f for f in info["us_files"] if f not in ("bin", "config.xml", "menu.json", "no_signal.png", "kindle.conf", "display.log")]
+        if extra:
+            p.append(f"unexpected files on the drive: {extra}")
+    run(Case("endless-long-run", mode="endless", scenario="PNG_MODES=ok", minute=1, prefill_ram=99_000,
+             control=ctl_term_after(cycle=131), timeout=900), chk_long)
+
+    # 22. the drive vanishes for one check only: no stop
+    def ctl_blip(ctx):
+        ctx.wait_for(lambda: len(ctx.eips()) >= 2, 60, "2 paints")
+        ctx.unplug_drive()
+        ctx.wait_for(lambda: "skipping this paint" in ctx.ram(), 30, "first missed check")
+        ctx.give_drive_back()
+        ctx.wait_for(lambda: "drive is listed again" in ctx.ram(), 30, "drive seen again")
+        n = len(ctx.eips())
+        ctx.notes["eips_after_blip"] = n
+        ctx.wait_for(lambda: len(ctx.eips()) >= n + 2, 60, "2 more paints")
+        ctx.term()
+        ctx.wait_for(lambda: not os.path.isdir(os.path.join(ctx.tmpkd, "lock")), 30, "lock gone")
+
+    def chk_blip(info, p):
+        check_endless(info, p, "stopped: told to quit (TERM)")
+        if "stop signal" in info["log_ram"] or "stopped: usb cable" in info["log_ram"]:
+            p.append("one missed check was treated as the stop signal")
+        if not any("paint skipped" in l for l in cycle_lines(info)):
+            p.append("the cycle with the missed check did not skip its paint")
+    run(Case("endless-drive-blip", mode="endless", scenario="PNG_MODES=ok", privileged=True,
+             control=ctl_blip), chk_blip)
+
+    # 23 and 24. the drive is gone for two checks: stop signal. While waiting,
+    # no fetch, no paint, no write under /mnt/us; then restore and exit.
+    def ctl_usb(ctx):
+        ctx.wait_for(lambda: len(ctx.eips()) >= 3, 60, "3 paints")
+        ctx.unplug_drive()
+        ctx.wait_for(lambda: "stop signal (usb cable)" in ctx.ram(), 30, "stop signal")
+        e, c = len(ctx.eips()), len(ctx.curls())
+        time.sleep(12)          # more than two 5 second polls
+        ctx.notes["bare"] = ctx.bare_listing()
+        ctx.notes["eips_while_gone"] = len(ctx.eips()) - e
+        ctx.notes["curl_while_gone"] = len(ctx.curls()) - c
+        ctx.notes["restore_while_gone"] = "start framework" in ctx.calls()
+        ctx.give_drive_back()
+        ctx.wait_for(lambda: not os.path.isdir(os.path.join(ctx.tmpkd, "lock")), 30, "lock gone")
+
+    def chk_usb_stop(info, p):
+        check_endless(info, p, "stopped: usb cable")
+        n = info["ctl"]
+        if n.get("eips_while_gone") != 0 or n.get("curl_while_gone") != 0:
+            p.append(f"painted or fetched while the drive was gone: {n}")
+        if n.get("restore_while_gone"):
+            p.append("restored before the drive came back")
+        bare = [l for l in n.get("bare", "").splitlines() if l and not l.endswith(":")]
+        if bare != ["extensions"]:
+            p.append(f"wrote under /mnt/us while the drive was gone: {bare}")
+        ram = info["log_ram"]
+        order = ["stop signal (usb cable)", "drive is back", "stopped: usb cable", "restore: preventScreenSaver"]
+        pos = [ram.find(x) for x in order]
+        if -1 in pos or pos != sorted(pos):
+            p.append(f"steps out of order or missing: {list(zip(order, pos))}")
+    run(Case("endless-usb-stop", mode="endless", scenario="PNG_MODES=ok", privileged=True,
+             control=ctl_usb), chk_usb_stop)
+
+    # 25 and 26. five failed fetches in a row: marker once; recovery full
+    def ctl_marker(ctx):
+        ctx.wait_for(lambda: sum(1 for l in ctx.eips() if l.endswith(MD5_B)) >= 2, 120, "2 paints after recovery")
+        ctx.term()
+        ctx.wait_for(lambda: not os.path.isdir(os.path.join(ctx.tmpkd, "lock")), 30, "lock gone")
+
+    def chk_marker(info, p):
+        check_endless(info, p, "stopped: told to quit (TERM)")
+        e = eips_calls(info)
+        m = [l for l in e if l.endswith(MD5_M)]
+        if len(m) != 1 or not m[0].startswith("eips -f -g"):
+            p.append(f"marker paints: {m}")
+        kept = [l for l in cycle_lines(info) if "fetch failed" in l]
+        if len(kept) != 7:
+            p.append(f"expected 7 failed cycles, got {len(kept)}")
+        else:
+            if "no-signal marker" not in kept[4] or any("no-signal marker" in l for l in kept[:4] + kept[5:]):
+                p.append("marker not painted exactly at the 5th failure")
+        b = [l for l in e if l.endswith(MD5_B)]
+        if len(b) < 2 or not b[0].startswith("eips -f -g") or not b[1].startswith("eips -g"):
+            p.append(f"recovery paints (want full, then partial): {b[:2]}")
+    run(Case("endless-no-signal-marker", mode="endless", minute=3,
+             scenario="PNG_MODES=ok,down,down,down,down,down,down,down,ok2", control=ctl_marker), chk_marker)
+
+    # 27. low battery: stops by itself and restores
+    def chk_lowbatt(info, p):
+        check_endless(info, p, "stopped: low battery")
+        if len(cycle_lines(info)) != 4:
+            p.append(f"expected a stop after cycle 4, got {len(cycle_lines(info))} cycles")
+    run(Case("endless-low-battery-stops", mode="endless", scenario="PNG_MODES=ok\nBATT_LEVELS=50,8,7,7"), chk_lowbatt)
+
+    # 28. low battery that rises again (and a dip that rises within the low
+    # range): no stop. 29. unreadable level: no stop.
+    def chk_no_battstop(info, p):
+        check_endless(info, p, "stopped: told to quit (TERM)")
+        if "low battery" in info["log_ram"]:
+            p.append("stopped for low battery when it should not have")
+    run(Case("endless-low-battery-recovers", mode="endless",
+             scenario="PNG_MODES=ok\nBATT_LEVELS=50,8,7,9,6,7,10,12", control=ctl_term_after(cycle=10)), chk_no_battstop)
+
+    def chk_batt_none(info, p):
+        chk_no_battstop(info, p)
+        if not all("battery ?" in l and "charging ?" in l for l in cycle_lines(info)):
+            p.append("unreadable battery or charging state not logged as ?")
+    run(Case("endless-battery-unreadable", mode="endless",
+             scenario="PNG_MODES=ok\nBATT_LEVELS=none\nCHARGING_VALUE=none", control=ctl_term_after(cycle=6)), chk_batt_none)
+
+    # 30, 31, 32. one lock for both launchers
+    def chk_lock(info, p):
+        check_common_changed(info, p)
+        if "this tap did nothing" not in info["log_us"]:
+            p.append("second launcher not refused")
+        if service_calls(info).count("stop framework") != 1:
+            p.append("screen software stopped more than once")
+        if info["log_us"].count("==== display loop start ====") != 1:
+            p.append("more than one loop started")
+    run(Case("endless-tapped-twice", mode="endless-double", scenario="PNG_MODES=ok", control=ctl_term_after()), chk_lock)
+    run(Case("endless-then-display-test", mode="endless-then-test", scenario="PNG_MODES=ok", control=ctl_term_after()), chk_lock)
+    run(Case("display-test-then-endless", mode="test-then-endless", scenario="PNG_MODES=ok"), chk_lock)
+
+    # 33. TERM during endless mode restores quickly
+    def chk_term(info, p):
+        check_endless(info, p, "stopped: told to quit (TERM)")
+        t = info["ctl"].get("term_to_gone")
+        if t is None or t > 3:
+            p.append(f"restore after TERM took {t} s")
+    run(Case("endless-told-to-quit-TERM", mode="endless", scenario="PNG_MODES=ok", minute=60,
+             control=ctl_term_after()), chk_term)
+
+    # 34. a kindle.conf made before endless mode: no new keys, MAX_MINUTES=10
+    old_conf = "SERVER_HOST=sim-server\nSERVER_PORT=8099\nMAX_MINUTES=10\nFULL_REFRESH_EVERY=30\n"
+
+    def chk_oldconf(info, p):
+        check_endless(info, p, "stopped: told to quit (TERM)")
+        if "endless settings: FAIL_MARKER_AFTER=5 LOW_BATTERY_STOP=8" not in info["log_ram"]:
+            p.append("defaults for the new keys not used")
+    run(Case("endless-old-conf-defaults", mode="endless", scenario="PNG_MODES=ok", minute=1, kconf=old_conf,
+             control=ctl_term_after(cycle=6)), chk_oldconf)
+
+    # 35. a bad value in a new key: refused before anything is changed
+    def chk_badkey(info, p):
+        check_nothing_changed(info, p)
+        if "FAIL_MARKER_AFTER must be" not in info["log_us"]:
+            p.append("bad FAIL_MARKER_AFTER not reported")
+    run(Case("endless-bad-new-key", mode="endless", scenario="PNG_MODES=ok",
+             kconf=old_conf + "FAIL_MARKER_AFTER=abc\n"), chk_badkey)
+
+    # 36. the 10 minute test is unchanged by endless mode: no marker, per
+    # cycle lines still go to the drive, no USB stop signal
+    def chk_test_same(info, p):
+        check_common_changed(info, p)
+        if any(l.endswith(MD5_M) for l in eips_calls(info)):
+            p.append("display test painted the no-signal marker")
+        if "cycle 2:" not in info["log_us"] or RAM_MARK in info["log_us"]:
+            p.append("display test no longer logs each cycle to the drive")
+        if "time limit reached" not in info["log_ram"]:
+            p.append("display test did not stop at its time limit")
+    run(Case("display-test-unchanged-by-endless", scenario="PNG_MODES=ok,down,down,down,down,down,down,ok2", minute=3),
+        chk_test_same)
 
     # 19. end to end with the real picture-maker container (fake curl -> wget)
     if only and "end-to-end-real-picture-maker" not in only:
