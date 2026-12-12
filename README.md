@@ -1,163 +1,109 @@
-# kindle-display
+# Rekindle Clock
 
-An old jailbroken Kindle Paperwhite (first generation, 758 x 1024 screen) used as a wall display. It shows four things, large, in pure black on white:
+Give an old Kindle a second life as an e-ink clock and temperature display for Home Assistant.
 
-- the time, 12 hour, with a small AM or PM
-- the date, for example "Wednesday, December 9"
-- the sunroom temperature
-- the outside temperature
+**Status:** Endless mode is deployed and in its first all-day test on real hardware. The cable stop and wall charger tests are still pending.
 
-It is local first. A small program on a Raspberry Pi at home ("picture-maker") draws the picture from Home Assistant readings and serves it on the home network. The Kindle fetches the picture and paints it. Nothing here needs the internet, except whatever weather service Home Assistant itself uses for the outside reading.
+A jailbroken Kindle shows four things, large and nothing else: the time, the date, an indoor temperature and the outdoor temperature. A small service on a Raspberry Pi (or any always-on computer) draws the picture from Home Assistant data. The Kindle fetches it over your home Wi-Fi and paints it on the screen.
 
-## What is in this folder
+## Why
 
-| Folder | What it is |
+E-ink reads well in daylight, has no glare, and uses almost no power to hold a picture. Plenty of old Kindles sit in drawers. This project keeps everything on your own network: no cloud service is needed for the display itself.
+
+## How it works
+
+```
+Home Assistant  ->  picture-maker (Docker, on a Pi)  ->  Kindle (KUAL + eips)
+   readings          draws a 758x1024 grayscale PNG        fetches and paints it
+```
+
+1. **picture-maker** is a small Python and Pillow service in a Docker container. It asks Home Assistant for two temperatures, draws the picture, and serves it on your home network only. It also tells the Kindle how many seconds remain until the next minute, so updates land on time.
+2. **The Kindle kit** is a KUAL extension of plain shell scripts. A display loop stops the Kindle's own screen software, paints the picture with the built-in `eips` tool once a minute, and always restores the normal Kindle software when it stops.
+
+## Design choices
+
+1. **The Home Assistant token never goes on the Kindle.** Only picture-maker holds it, in a `.env` file that is never committed. The Kindle only ever sees a picture.
+2. **Least privilege.** Use a separate non-admin Home Assistant user and a long-lived token for it.
+3. **Hardened container.** picture-maker runs as a non-root user with a read-only filesystem and dropped Linux capabilities.
+4. **Safe on old hardware.** The scripts are written for the very old BusyBox shell on a 2012 Kindle Paperwhite. They avoid commands it lacks, fetch a good picture before changing anything, and restore the Kindle's software on every exit path.
+5. **Honest display.** A reading older than three hours shows "n/a". If the Kindle cannot reach picture-maker for five minutes, it shows a large NO SIGNAL picture instead of a frozen clock that looks correct.
+
+## Tested hardware
+
+| Part | Tested |
 |---|---|
-| `picture-maker/` | The Pi program: Python, Pillow and a tiny web server, run in Docker |
-| `picture-maker/tests/` | Unit tests. They use a fake Home Assistant, never the real one |
-| `picture-maker/reference/make_layout.py` | The approved layout script the drawing code comes from |
-| `kindle/kindle-display/` | The KUAL extension for the Kindle (test buttons so far) |
-| `kindle/tests/` | A simulated Kindle: runs the Kindle scripts in a BusyBox shell with fake Kindle tools |
-| `deploy/` | `deploy.sh` and `rollback.sh` for the Pi, `deploy-kindle.sh` for the Kindle, run from the Mac |
-| `previews/` | Sample pictures to look at |
+| Kindle | Paperwhite 1 (2012), firmware 5.6.1.1, jailbroken, with KUAL |
+| Server | Raspberry Pi with Docker |
+| Home Assistant | Home Assistant OS, 2026.11 |
+| Sensors | A Zigbee temperature sensor indoors; the Open-Meteo integration outdoors |
 
-## How the picture maker works
+Other Kindles may work with small changes, especially screen size. Reports are welcome.
 
-It has three web addresses on port 8099:
+## KUAL buttons
 
-- `/kindle.png` is the picture, drawn fresh with the Pi's clock at the moment it is asked for. It is 758 x 1024, 8-bit grayscale, not interlaced.
-- `/health` says `ok`, and whether Home Assistant answered.
-- `/seconds-to-next-minute` is a whole number from 3 to 62. The Kindle's own clock is wrong, so the Kindle uses this to wake just after each new minute.
+| Button | What it does |
+|---|---|
+| Fetch test | Checks the Kindle's tools and network and downloads one picture. Changes nothing. |
+| Display test (10 min) | Runs the display for 10 minutes, then restores the normal Kindle screen by itself. |
+| Display endless (stop: plug in USB) | Runs the display with no time limit. |
 
-It asks Home Assistant for the two readings at most once every 20 seconds, and gives up on a request after 5 seconds.
+### Stopping endless mode
 
-A reading shows "n/a" when Home Assistant says it is unavailable or unknown, when it is missing, or when it is too old. Too old means more than 3 hours, for both the sunroom and outside. If Home Assistant cannot be reached, the last good reading stays on screen until it becomes too old. Last good readings are kept in memory only, so after a restart both show "n/a" until Home Assistant first answers.
+Plug the Kindle's USB cable into a computer and leave it for at least 70 seconds. The loop sees that the computer has taken over the Kindle's storage, stops painting, and waits. Eject the Kindle on the computer, unplug the cable, and the normal home screen returns.
 
-Temperatures are whole degrees F, rounded half up, and never "-0°F". A Celsius reading is converted.
+A plain wall charger is not a computer, so it should not stop the display. Test this with your own charger before relying on it.
 
-## Settings
+Emergency exit at any time: hold the power button for about 20 seconds. The Kindle reboots and nothing is erased.
 
-There are two settings files, and git ignores both. Never commit them.
+## Setup overview
 
-- **`.env`** holds `HA_URL` (Home Assistant's address) and `HA_TOKEN` (a long lived access token). See `.env.example`. On the Pi it lives in the picture-maker folder, and you create it yourself. Keep it readable by your user only (`chmod 600`).
-- **`picture-maker/config.yaml`** holds which entity to read for each line, whether to use the entity's state or one of its attributes, the "too old" limits, the port and the time zone. See `picture-maker/config.example.yaml`. To swap the outside reading to a local sensor later, edit only the `outside:` section.
+Full instructions are in the docs folder. In short:
 
-## Run the tests (on the Mac)
+1. Jailbreak your Kindle with the community guides, install the hotfix and KUAL. Only do this to a device you own, and never factory reset it afterward.
+2. In Home Assistant, create a non-admin user and a long-lived token for it.
+3. On your Pi, copy the example settings to `.env`, add the token, and start picture-maker with Docker.
+4. Check `/health` from a phone on the same Wi-Fi.
+5. Plug the Kindle into your Mac and run `sh deploy/deploy-kindle.sh --dry-run`, then `sh deploy/deploy-kindle.sh`. The script backs up the Kindle's extension folder first, asks before copying, and never deletes anything.
+6. Set `SERVER_HOST` in `kindle.conf` on the Kindle to your Pi's address.
+7. Run Fetch test, then Display test, then Display endless.
 
-You need Python with the packages in `picture-maker/requirements.txt`, and the DejaVu Sans Bold font. Point `FONT_PATH` at the font file if it is not at the Linux location the code expects.
+## Tests
 
-```
-cd picture-maker
-FONT_PATH=/path/to/DejaVuSans-Bold.ttf python -m unittest discover -s tests -t . -v
-```
-
-Or run them inside the Docker image, which has the font built in:
-
-```
-cd picture-maker
-docker build -t picture-maker:local .
-docker run --rm --read-only --tmpfs /tmp \
-  -v "$PWD/tests:/app/tests:ro" -v "$PWD/reference:/app/reference:ro" \
-  -v "$PWD/config.example.yaml:/app/config.example.yaml:ro" \
-  picture-maker:local python -m unittest discover -s tests -t .
-```
-
-To test the Kindle scripts in a simulated Kindle (needs Docker; takes about 15 minutes, because the loop really runs with shortened minutes):
+The Kindle scripts are tested in a BusyBox 1.36.1 Docker simulation that fakes the Kindle's tools, including pulling the USB drive away mid-run:
 
 ```
-docker pull busybox:1.36.1
 python3 kindle/tests/run_sim.py
 ```
 
-To redraw the sample pictures in `previews/`:
+A simulation is not the real Kindle. Each feature was also tested on real hardware before being called working.
 
-```
-cd picture-maker
-FONT_PATH=/path/to/DejaVuSans-Bold.ttf python -m tools.make_previews ../previews
-```
+## Safety notes
 
-## First time on the Pi
+1. An old lithium battery on a charger around the clock can swell. Use a plain 5V charger, check the back cover now and then, and stop using it if it bulges.
+2. Keep your Pi's address, Wi-Fi names and your token out of screenshots and issues.
 
-Do this once, by hand, on the Pi:
+## Roadmap
 
-1. Make the folder: `mkdir -p ~/picture-maker`
-2. Create `~/picture-maker/.env` with your `HA_URL` and `HA_TOKEN` lines, then run `chmod 600 ~/picture-maker/.env`.
-3. If the Home Assistant name in `HA_URL` ends in `.local`, it may not work from inside Docker. The deploy script checks this for you, and tells you to use Home Assistant's IP address instead if it fails.
+1. Smart hours: show the clock only during the hours you choose, with a sleeping screen otherwise.
+2. A battery-saving mode: check in every 30 minutes with Wi-Fi off in between, using pre-drawn pictures for each minute.
+3. An experiment with letting the Kindle sleep between minutes, for weeks between charges.
 
-On the Mac:
+## Related projects
 
-1. Copy `deploy/hosts.local.example` to `deploy/hosts.local`, and put the Pi's SSH name in it.
-2. Copy `picture-maker/config.example.yaml` to `picture-maker/config.yaml`, and check the entity names.
+This project was built from its own requirements, not forked from another. Afterward, these related projects turned up, and they are well worth a look:
 
-## Deploy
+1. [kindle-dash](https://github.com/pascalw/kindle-dash): a low-power Kindle dashboard driven by shell scripts.
+2. [hass-lovelace-kindle-screensaver](https://github.com/sibbl/hass-lovelace-kindle-screensaver): renders a Home Assistant dashboard view to an image for a Kindle.
+3. [hass-eink-dashboard](https://github.com/cryptomilk/hass-eink-dashboard): a Home Assistant custom component that renders e-ink images from entity state.
+4. [kual-dashboard-ha](https://github.com/4dcu-be/kual-dashboard-ha): a KUAL extension that reads the Home Assistant API on a Paperwhite 3.
+5. [Kindle Side Card](https://www.producthunt.com/products/kindle-side-card): a local-first Kindle dashboard with a Python renderer.
 
-From the Mac, in this folder:
+## Credits
 
-```
-deploy/deploy.sh --dry-run
-```
+Created by Wes Fryer, with help from Claude AI and Claude Code by Anthropic. Write-up: Smart Home Tips with Wes Fryer (link to come).
 
-This prints every step without connecting to the Pi or changing anything. When it looks right:
-
-```
-deploy/deploy.sh
-```
-
-Before it changes anything, it:
-
-1. checks Docker, the `.env` (present, not the placeholder) and port 8099
-2. makes a dated backup on the Pi, such as `~/2026-12-10_picture-maker`, and saves the previous image
-
-Then it:
-
-1. copies the files to a staging folder and validates the compose file
-2. builds a candidate image and runs the unit tests inside it
-3. checks `config.yaml` and test-renders a PNG
-4. proves the Home Assistant address resolves inside a container on the Pi
-5. starts only the picture-maker container (separate compose project `picture-maker`, restart policy `unless-stopped`)
-6. checks `/health` and `/kindle.png`
-
-It never touches the other containers or their ports.
-
-## Roll back
-
-```
-deploy/rollback.sh --dry-run
-deploy/rollback.sh
-```
-
-This stops and removes only the picture-maker container. It moves the current folder aside (it keeps it, it does not delete it), then puts back the most recent backup and the previous image. It starts the previous version again only if it was running before that deploy. To pick an older backup, give its name: `deploy/rollback.sh 2026-12-10_picture-maker`.
-
-## The Kindle side (work in progress)
-
-Copy the extension to the Kindle with `deploy/deploy-kindle.sh` (try `--dry-run` first). It backs up the Kindle's copy to a dated folder on the Mac, asks before copying, and never copies or overwrites `kindle.conf`.
-
-The Kindle's settings live in `kindle.conf` in the extension folder on the Kindle: the Pi's address, the port, `MAX_MINUTES` and `FULL_REFRESH_EVERY`. Only `kindle.conf.example` is in git; the real file stays off it.
-
-The buttons are:
-
-- **Survey device** writes `survey.log`.
-- **Background test** proves a job keeps running after KUAL returns.
-- **Hold picture 60s** stops the Kindle's screen software, shows a test picture for 60 seconds, then restores it.
-- **Fetch test** asks the Pi for `/health`, `/seconds-to-next-minute` and `/kindle.png`, checks the answers and writes `fetch_test.log`. It stops nothing and paints nothing. Turn Wi-Fi on yourself first.
-- **Display test (10 min)** runs the real display loop for 10 minutes: it stops the screen software, paints the Pi's picture each minute, then puts everything back by itself. It writes `display.log`. Run it with the USB cable unplugged.
-
-There is no button for an endless run yet. Nothing starts at boot.
-
-If the Kindle ever gets stuck on a picture:
-
-1. Wait 3 minutes.
-2. Then hold the power button for about 20 seconds, until the screen flashes or goes blank, and let go.
-3. The Kindle restarts by itself and comes back to the normal home screen.
-
-**Firmware updates:** Amazon's last firmware for this model is 5.6.1.1, so no update is expected. To be extra safe, do not leave any file named `update*.bin` on the Kindle's USB drive. A Kindle installs such a file when it finds one there.
-
-## Security
-
-- The program listens on the home network only. Do not forward its port on the router.
-- The token is only ever sent to Home Assistant, in the request header. It is never logged, drawn or included in an error message, and a test checks this.
-- The container runs as an ordinary user with a read-only filesystem and no extra privileges.
+Kindle is a trademark of Amazon. This project is not affiliated with or endorsed by Amazon.
 
 ## License
 
-MIT. See `LICENSE`.
+MIT. See LICENSE.

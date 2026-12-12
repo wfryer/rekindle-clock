@@ -17,3 +17,8 @@ __pycache__/
 kindle.conf
 kindle/kindle-display/*.log
 kindle/kindle-display/*.log.1
+
+# Logs, review notes and Claude briefs stay local
+*.log
+CLAUDE-*.md
+*-review.txt
