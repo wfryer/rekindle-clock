@@ -2,7 +2,7 @@
 
 Give an old Kindle a second life as an e-ink clock and temperature display for Home Assistant.
 
-**Status:** endless mode passed its first all-day test on a real Kindle Paperwhite 1 (about 18 hours 40 minutes, 1,121 updates, no failed fetches, and a clean low battery stop). The USB cable stop and wall charger tests are still pending.
+**Status:** Endless mode passed its first all-day test on a real Kindle Paperwhite 1 (about 18 hours 40 minutes, 1,121 updates, no failed fetches, and a clean low battery stop). The USB cable stop and wall charger tests are still pending.
 
 A jailbroken Kindle shows four things, large and nothing else: the time, the date, an indoor temperature and the outdoor temperature. A small service on a Raspberry Pi (or any always-on computer) draws the picture from Home Assistant data. The Kindle fetches it over your home Wi-Fi and paints it on the screen.
 
@@ -57,7 +57,7 @@ Emergency exit at any time: hold the power button for about 20 seconds. The Kind
 
 ## Setup overview
 
-The steps are summarized below. The endless mode test checklist is in kindle/docs/endless-soak-test.md. In short:
+The steps are summarized below. The endless mode test checklist is in kindle/docs/endless-soak-test.md.
 
 1. Jailbreak your Kindle with the community guides, install the hotfix and KUAL. Only do this to a device you own, and never factory reset it afterward.
 2. In Home Assistant, create a non-admin user and a long-lived token for it.
