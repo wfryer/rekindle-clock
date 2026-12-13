@@ -100,7 +100,9 @@ This project was built from its own requirements, not forked from another. After
 
 ## Credits
 
-Created by Wes Fryer, with help from Claude AI and Claude Code by Anthropic. Write-up: Smart Home Tips with Wes Fryer (link to come).
+Created by [Wes Fryer](https://wesfryer.com), with help from Claude AI and Claude Code by Anthropic. More about my learning journey with AI, including more vibe coding projects, is at [ai.wesfryer.com](https://ai.wesfryer.com).
+
+Read the full write-up: [Introducing Re-Kindle Clock](https://wfryer.substack.com/p/introducing-re-kindle-clock)
 
 Kindle is a trademark of Amazon. This project is not affiliated with or endorsed by Amazon.
 
